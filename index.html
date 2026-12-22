@@ -91,8 +91,10 @@ p.sub{margin-top:1.5vh}
 <button id="lock">관리자</button>
 
 <dialog id="pinBox">
- <b>관리자 비밀번호</b>
- <input id="pin" type="password" inputmode="numeric">
+ <b>관리자 로그인</b>
+ <input id="email" type="email" placeholder="이메일">
+ <input id="pw" type="password" placeholder="비밀번호">
+ <p id="loginMsg" role="alert"></p>
  <button id="pinOk">들어가기</button>
  <button class="close">닫기</button>
 </dialog>
@@ -108,12 +110,21 @@ p.sub{margin-top:1.5vh}
  <button class="close">닫기</button>
 </dialog>
 
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script>
-const PIN = '9688';   // ← 비밀번호는 여기서 바꿔!
-const KEY = 'hauntedHall';
+// 대기열 로그인과 안 섞이게 'hall'이라는 이름으로 따로 연결
+const app = firebase.initializeApp({
+  apiKey: "AIzaSyAIYvFLfEyTxukyijWcOq01bZzlMnUSoac",
+  authDomain: "haunted-queue.firebaseapp.com",
+  projectId: "haunted-queue",
+  appId: "1:57973616421:web:6f73746e65dbfc731a74cc"
+}, 'hall');
+const auth = app.auth(), records = app.firestore().collection('records');
+auth.setPersistence(firebase.auth.Auth.Persistence.NONE);
 const $ = id => document.getElementById(id);
 let list = [], admin = false, editing = null, photo = '';
-try { list = JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) {}
 
 function render(){
   $('board').innerHTML = '';
@@ -160,31 +171,38 @@ $('file').onchange = e => {
   img.src = URL.createObjectURL(f);
 };
 
-function commit(next){
-  next.sort((a,b) => a.t - b.t);
-  next = next.slice(0, 10);
-  try { localStorage.setItem(KEY, JSON.stringify(next)); }
-  catch (e) { $('msg').textContent = '저장 실패! 저장 공간을 확인해줘.'; return; }
-  list = next; render(); $('editBox').close();
+async function commit(job){
+  $('msg').textContent = '저장 중...';
+  $('save').disabled = true;
+  try { await job(); $('editBox').close(); }
+  catch (e) { $('msg').textContent = '저장 실패! 인터넷이랑 규칙을 확인해줘.'; }
+  $('save').disabled = false;
 }
+records.orderBy('t').limit(10).onSnapshot(
+  q => { list = q.docs.map(d => ({id: d.id, ...d.data()})); render(); },
+  () => { document.querySelector('.sub').textContent = '연결 실패'; }
+);
 
 $('save').onclick = () => {
   const name = $('name').value.trim();
   const t = Math.floor(+$('min').value)*60 + Math.floor(+$('sec').value);
   if (!name || !(t > 0)) { $('msg').textContent = '이름이랑 탈출시간을 적어줘.'; return; }
-  commit(list.filter(r => r !== editing).concat({name, t, photo}));
+  const ref = editing ? records.doc(editing.id) : records.doc();
+  commit(() => ref.set({name, t, photo}));
 };
 $('del').onclick = () => {
   if ($('del').textContent === '삭제하기') { $('del').textContent = '한 번 더 누르면 삭제'; return; }
-  commit(list.filter(r => r !== editing));
+  const id = editing.id;
+  commit(() => records.doc(id).delete());
 };
 $('add').onclick = () => openEdit();
 $('lock').onclick = () => {
-  if (admin) { admin = false; render(); return; }
-  $('pin').value = ''; $('pinBox').showModal();
+  if (admin) { auth.signOut(); admin = false; render(); return; }
+  $('pw').value = ''; $('loginMsg').textContent = ''; $('pinBox').showModal();
 };
-$('pinOk').onclick = () => {
-  if ($('pin').value !== PIN) { $('pin').value = ''; $('pin').placeholder = '실패'; return; }
+$('pinOk').onclick = async () => {
+  try { await auth.signInWithEmailAndPassword($('email').value.trim(), $('pw').value); }
+  catch (e) { $('loginMsg').textContent = '실패'; return; }
   admin = true; $('pinBox').close(); render();
 };
 document.querySelectorAll('.close').forEach(b => b.onclick = () => b.closest('dialog').close());
